@@ -6,7 +6,8 @@ This project is inspired by the Go implementation:
 https://github.com/plir-eu/smart-id-client
 
 It is a Python Flask version of the same core idea: provide a clean server-side integration layer for Smart-ID RP API flows.
-
+Online demo:
+https://creatorsofcode.com/smart-id/
 ## Features
 
 - Authentication payload builder endpoint
