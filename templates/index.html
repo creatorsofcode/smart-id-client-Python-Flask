@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="et">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart-ID Flask Demo</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --accent: #0f766e;
+      --accent-dark: #115e59;
+      --border: #d1d5db;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      background: radial-gradient(circle at top right, #e2f3f1, transparent 40%), var(--bg);
+      color: var(--text);
+    }
+
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.04);
+    }
+
+    h1 { margin: 0 0 8px; }
+    p { color: var(--muted); margin-top: 0; }
+    label { display: block; margin: 10px 0 4px; font-weight: 600; }
+    input, select, button, textarea {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-sizing: border-box;
+      font: inherit;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 700;
+      margin-top: 10px;
+    }
+
+    button:hover { background: var(--accent-dark); }
+
+    .row {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .actions {
+      display: grid;
+      gap: 8px;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    }
+
+    .mono {
+      font-family: Consolas, Monaco, monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 220px;
+      overflow: auto;
+    }
+
+    .linkbox {
+      margin-top: 8px;
+      padding: 10px;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      background: #fafafa;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Smart-ID Flask Demo</h1>
+      <p>Loo payload, käivita anonymous device-link sessioon ja testi pollimist.</p>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label for="callbackUrl">Initial callback URL</label>
+          <input id="callbackUrl" value="https://example.com/callback">
+        </div>
+        <div>
+          <label for="certLevel">Certificate level</label>
+          <select id="certLevel">
+            <option value="QUALIFIED">QUALIFIED</option>
+            <option value="ADVANCED">ADVANCED</option>
+          </select>
+        </div>
+        <div>
+          <label for="deviceType">Device link type</label>
+          <select id="deviceType">
+            <option value="Web2App">Web2App</option>
+            <option value="QR">QR</option>
+            <option value="App2App">App2App</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="buildBtn">1) Build payload</button>
+        <button id="startBtn">2) Start anonymous session</button>
+        <button id="linkBtn">3) Create device link URL</button>
+        <button id="pollBtn">4) Poll session result</button>
+      </div>
+
+      <div class="linkbox" id="deviceLinkBox">Device link URL tuleb siia.</div>
+    </div>
+
+    <div class="card">
+      <label for="log">Log</label>
+      <textarea id="log" class="mono" readonly></textarea>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      payload: null,
+      startResponse: null,
+      sessionStartTime: null,
+      sessionId: null,
+    };
+
+    const logEl = document.getElementById("log");
+    const linkBox = document.getElementById("deviceLinkBox");
+
+    function log(title, data) {
+      const line = "\n=== " + title + " ===\n" + JSON.stringify(data, null, 2) + "\n";
+      logEl.value += line;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function postJson(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Request failed");
+      }
+      return data;
+    }
+
+    document.getElementById("buildBtn").addEventListener("click", async () => {
+      try {
+        const payload = await postJson("/api/auth/request-payload", {
+          initialCallbackUrl: document.getElementById("callbackUrl").value,
+          certificateLevel: document.getElementById("certLevel").value,
+        });
+        state.payload = payload;
+        log("Payload built", payload);
+      } catch (error) {
+        log("Build error", { error: error.message });
+      }
+    });
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      try {
+        if (!state.payload) {
+          throw new Error("Build payload first");
+        }
+        const data = await postJson("/api/auth/device-link/anonymous", state.payload);
+        state.startResponse = data.response;
+        state.sessionStartTime = data.sessionStartTime;
+        state.sessionId = data.response.sessionID;
+        log("Session started", data);
+      } catch (error) {
+        log("Start error", { error: error.message });
+      }
+    });
+
+    document.getElementById("linkBtn").addEventListener("click", async () => {
+      try {
+        if (!state.payload || !state.startResponse || !state.sessionStartTime) {
+          throw new Error("Build payload and start session first");
+        }
+        const data = await postJson("/api/device-link-url", {
+          session: state.startResponse,
+          payload: state.payload,
+          sessionStartTime: state.sessionStartTime,
+          deviceLinkType: document.getElementById("deviceType").value,
+          lang: "eng",
+        });
+        linkBox.innerHTML = '<a href="' + data.url + '" target="_blank" rel="noopener">' + data.url + "</a>";
+        log("Device link URL", data);
+      } catch (error) {
+        log("Link error", { error: error.message });
+      }
+    });
+
+    document.getElementById("pollBtn").addEventListener("click", async () => {
+      try {
+        if (!state.sessionId) {
+          throw new Error("Start session first");
+        }
+        const data = await postJson("/api/session/" + encodeURIComponent(state.sessionId) + "/poll", {
+          maxWaitMs: 15000,
+          pollIntervalMs: 2000,
+        });
+        log("Poll result", data);
+      } catch (error) {
+        log("Poll error", { error: error.message });
+      }
+    });
+  </script>
+</body>
+</html>
