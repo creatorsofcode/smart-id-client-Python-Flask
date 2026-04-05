@@ -141,8 +141,10 @@ class SmartIDClient:
             params=params,
             timeout=self.config.timeout_seconds,
         )
-        response.raise_for_status()
-        data = response.json()
+        if not response.ok:
+            self._raise_upstream_error(response, url)
+
+        data = self._decode_json_response(response, url)
 
         if not data.get("state"):
             raise ValueError("Invalid response from Smart-ID session API")
@@ -266,5 +268,46 @@ class SmartIDClient:
             json=payload,
             timeout=self.config.timeout_seconds,
         )
-        response.raise_for_status()
-        return response.json()
+        if not response.ok:
+            self._raise_upstream_error(response, url)
+
+        return self._decode_json_response(response, url)
+
+    def _decode_json_response(self, response: requests.Response, url: str) -> Dict[str, Any]:
+        content_type = response.headers.get("Content-Type", "")
+        if "application/json" not in content_type.lower():
+            body_snippet = " ".join((response.text or "").split())[:220]
+            raise RuntimeError(
+                "Expected JSON from Smart-ID API, "
+                f"got '{content_type or 'unknown'}' from {url} (status {response.status_code}). "
+                f"Body: {body_snippet}"
+            )
+
+        try:
+            return response.json()
+        except ValueError as exc:
+            body_snippet = " ".join((response.text or "").split())[:220]
+            raise RuntimeError(
+                f"Failed to parse Smart-ID API JSON response from {url}. Body: {body_snippet}"
+            ) from exc
+
+    def _raise_upstream_error(self, response: requests.Response, url: str) -> None:
+        detail = ""
+        try:
+            payload = response.json()
+            detail = payload.get("detail") or payload.get("message") or str(payload)
+        except ValueError:
+            detail = response.text or ""
+
+        detail = " ".join(detail.split())[:220]
+        host_hint = ""
+        if response.status_code == 404:
+            host_hint = (
+                " Check SMARTID_HOST_URL and path. Example demo host: "
+                "https://sid.demo.sk.ee/smart-id-rp"
+            )
+
+        raise RuntimeError(
+            f"Smart-ID API request failed ({response.status_code}) at {url}.{host_hint} "
+            f"Response: {detail}"
+        )

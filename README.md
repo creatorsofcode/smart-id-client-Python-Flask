@@ -44,6 +44,10 @@ Open:
 - http://127.0.0.1:5000/
 - http://127.0.0.1:5000/health
 
+Online subpath support:
+- If your server exposes the app under `/smart-id/`, the same UI and API calls now work under that prefix as well.
+- Supported health endpoint in that mode: `/smart-id/health`.
+
 ## Environment Variables
 
 Copy `.env.example` to `.env` and adjust values if needed.

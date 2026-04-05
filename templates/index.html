@@ -156,27 +156,74 @@
       logEl.scrollTop = logEl.scrollHeight;
     }
 
+    function apiPath(path) {
+      const cleanPath = path.startsWith("/") ? path : "/" + path;
+      if (window.location.pathname.startsWith("/smart-id")) {
+        return "/smart-id" + cleanPath;
+      }
+      return cleanPath;
+    }
+
     async function postJson(url, body) {
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = await response.json();
+
+      const raw = await response.text();
+      let data = null;
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch (_) {
+        data = { error: raw || "Non-JSON response" };
+      }
+
       if (!response.ok) {
         throw new Error(data.error || "Request failed");
       }
       return data;
     }
 
+    async function ensurePayload() {
+      if (state.payload) {
+        return state.payload;
+      }
+
+      const payload = await postJson(apiPath("/api/auth/request-payload"), {
+        initialCallbackUrl: document.getElementById("callbackUrl").value,
+        certificateLevel: document.getElementById("certLevel").value,
+      });
+      state.payload = payload;
+      log("Payload built", payload);
+      return payload;
+    }
+
+    async function ensureSession() {
+      if (state.sessionId && state.startResponse && state.sessionStartTime) {
+        return {
+          sessionId: state.sessionId,
+          startResponse: state.startResponse,
+          sessionStartTime: state.sessionStartTime,
+        };
+      }
+
+      const payload = await ensurePayload();
+      const data = await postJson(apiPath("/api/auth/device-link/anonymous"), payload);
+      state.startResponse = data.response;
+      state.sessionStartTime = data.sessionStartTime;
+      state.sessionId = data.response.sessionID;
+      log("Session started", data);
+      return {
+        sessionId: state.sessionId,
+        startResponse: state.startResponse,
+        sessionStartTime: state.sessionStartTime,
+      };
+    }
+
     document.getElementById("buildBtn").addEventListener("click", async () => {
       try {
-        const payload = await postJson("/api/auth/request-payload", {
-          initialCallbackUrl: document.getElementById("callbackUrl").value,
-          certificateLevel: document.getElementById("certLevel").value,
-        });
-        state.payload = payload;
-        log("Payload built", payload);
+        await ensurePayload();
       } catch (error) {
         log("Build error", { error: error.message });
       }
@@ -184,14 +231,7 @@
 
     document.getElementById("startBtn").addEventListener("click", async () => {
       try {
-        if (!state.payload) {
-          throw new Error("Build payload first");
-        }
-        const data = await postJson("/api/auth/device-link/anonymous", state.payload);
-        state.startResponse = data.response;
-        state.sessionStartTime = data.sessionStartTime;
-        state.sessionId = data.response.sessionID;
-        log("Session started", data);
+        await ensureSession();
       } catch (error) {
         log("Start error", { error: error.message });
       }
@@ -199,13 +239,13 @@
 
     document.getElementById("linkBtn").addEventListener("click", async () => {
       try {
-        if (!state.payload || !state.startResponse || !state.sessionStartTime) {
-          throw new Error("Build payload and start session first");
-        }
-        const data = await postJson("/api/device-link-url", {
-          session: state.startResponse,
-          payload: state.payload,
-          sessionStartTime: state.sessionStartTime,
+        const session = await ensureSession();
+        const payload = await ensurePayload();
+
+        const data = await postJson(apiPath("/api/device-link-url"), {
+          session: session.startResponse,
+          payload,
+          sessionStartTime: session.sessionStartTime,
           deviceLinkType: document.getElementById("deviceType").value,
           lang: "eng",
         });
@@ -218,13 +258,14 @@
 
     document.getElementById("pollBtn").addEventListener("click", async () => {
       try {
-        if (!state.sessionId) {
-          throw new Error("Start session first");
-        }
-        const data = await postJson("/api/session/" + encodeURIComponent(state.sessionId) + "/poll", {
+        const session = await ensureSession();
+        const data = await postJson(
+          apiPath("/api/session/" + encodeURIComponent(session.sessionId) + "/poll"),
+          {
           maxWaitMs: 15000,
           pollIntervalMs: 2000,
-        });
+          }
+        );
         log("Poll result", data);
       } catch (error) {
         log("Poll error", { error: error.message });
